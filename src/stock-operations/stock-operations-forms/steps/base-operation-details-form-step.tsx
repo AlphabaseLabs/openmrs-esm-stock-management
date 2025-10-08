@@ -80,7 +80,7 @@ const BaseOperationDetailsFormStep: FC<BaseOperationDetailsFormStepProps> = ({
 
       if (stockOperationType?.hasDestination) {
         const shouldLockDestination = destinationTags.length === 1 && destinationTags[0] === MAIN_STORE_LOCATION_TAG;
-        if (shouldLockDestination && destinationParties?.length) {
+        if (shouldLockDestination && destinationParties?.length && form.getValues('destinationUuid') === null) {
           const party = destinationParties[0];
           form.setValue('destinationUuid', party.uuid);
         }
