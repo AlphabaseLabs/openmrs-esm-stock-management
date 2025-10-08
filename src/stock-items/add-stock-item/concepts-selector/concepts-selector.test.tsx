@@ -1,104 +1,96 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { type FieldValues, useForm } from 'react-hook-form';
-import { type Concept } from '../../../core/api/types/concept/Concept';
-import { useConcepts } from '../../../stock-lookups/stock-lookups.resource';
+import { type ServiceConcept } from '../../../core/api/types/concept/ServiceConcept';
 import ConceptsSelector from './concepts-selector.component';
 
-jest.mock('../../../stock-lookups/stock-lookups.resource', () => ({
-  useConcepts: jest.fn(),
-}));
+const mockConcepts: Array<ServiceConcept> = [
+  {
+    uuid: 'concept-1',
+    concept: { uuid: 'concept-1', display: 'Bandage' },
+    conceptName: { uuid: 'concept-1-name', display: 'Bandage' },
+    display: 'Bandage',
+  },
+  {
+    uuid: 'concept-2',
+    concept: { uuid: 'concept-2', display: 'Syringe' },
+    conceptName: { uuid: 'concept-2-name', display: 'Syringe' },
+    display: 'Syringe',
+  },
+];
 
-const mockUseConcepts = jest.mocked(useConcepts);
-
-const mockConcepts: Array<Partial<Concept>> = [
-  { uuid: 'concept-1', display: 'Bandage' },
-  { uuid: 'concept-2', display: 'Syringe' },
-  { uuid: 'concept-3', display: 'Gloves' },
-] as Array<Partial<Concept>>;
-
-function ConceptsSelectorWrapper({
-  defaultConceptUuid = '',
-  onConceptUuidChange,
-}: {
-  defaultConceptUuid?: string;
-  onConceptUuidChange?: jest.Mock;
-}) {
-  const methods = useForm<FieldValues>({ defaultValues: { conceptUuid: defaultConceptUuid } });
-  return (
+function renderConceptsSelector({
+  conceptToLookup = '',
+  defaultConceptName,
+  selectedConcept = null,
+  isSearching = false,
+  concepts = mockConcepts,
+  handleSelectConcept = jest.fn(),
+  setConceptToLookup = jest.fn(),
+}: Partial<React.ComponentProps<typeof ConceptsSelector>> = {}) {
+  render(
     <ConceptsSelector
-      name="conceptUuid"
-      controllerName="conceptUuid"
-      control={methods.control}
-      title="Please Specify"
-      placeholder="Choose an item"
-      onConceptUuidChange={onConceptUuidChange}
-    />
+      conceptToLookup={conceptToLookup}
+      defaultConceptName={defaultConceptName}
+      selectedConcept={selectedConcept}
+      isSearching={isSearching}
+      concepts={concepts}
+      handleSelectConcept={handleSelectConcept}
+      setConceptToLookup={setConceptToLookup}
+    />,
   );
+
+  return {
+    handleSelectConcept,
+    setConceptToLookup,
+  };
 }
 
-beforeEach(() => {
-  mockUseConcepts.mockReturnValue({
-    items: { results: mockConcepts },
-    isLoading: false,
-  } as ReturnType<typeof useConcepts>);
-});
-
 describe('ConceptsSelector', () => {
-  it('renders the combobox with concepts', async () => {
-    const user = userEvent.setup();
-    render(<ConceptsSelectorWrapper />);
+  it('renders the search input with concepts', () => {
+    renderConceptsSelector();
 
-    expect(screen.getByText('Please Specify')).toBeInTheDocument();
-    const input = screen.getByRole('combobox');
-    await user.click(input);
-
+    expect(screen.getByText('Service Concept')).toBeInTheDocument();
+    expect(screen.getByLabelText('Search')).toBeInTheDocument();
     expect(screen.getByText('Bandage')).toBeInTheDocument();
     expect(screen.getByText('Syringe')).toBeInTheDocument();
-    expect(screen.getByText('Gloves')).toBeInTheDocument();
   });
 
-  it('shows a skeleton while loading', () => {
-    mockUseConcepts.mockReturnValue({
-      items: { results: [] },
-      isLoading: true,
-    } as ReturnType<typeof useConcepts>);
+  it('shows a loading indicator while searching', () => {
+    renderConceptsSelector({ isSearching: true, concepts: [] });
 
-    render(<ConceptsSelectorWrapper />);
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.getByText('Loading data...')).toBeInTheDocument();
   });
 
-  it('displays the selected concept when editing with a pre-set value', () => {
-    render(<ConceptsSelectorWrapper defaultConceptUuid="concept-2" />);
+  it('displays the default concept name when editing without a selected concept', () => {
+    renderConceptsSelector({ defaultConceptName: 'Gloves' });
 
-    const input = screen.getByRole('combobox');
-    expect(input).toHaveValue('Syringe');
+    expect(screen.getByLabelText('Search')).toHaveValue('Gloves');
   });
 
-  it('calls onConceptUuidChange when a concept is selected', async () => {
+  it('calls handleSelectConcept when a concept is selected', async () => {
     const user = userEvent.setup();
-    const onConceptUuidChange = jest.fn();
+    const { handleSelectConcept } = renderConceptsSelector();
 
-    render(<ConceptsSelectorWrapper onConceptUuidChange={onConceptUuidChange} />);
+    await user.click(screen.getByText('Syringe'));
 
-    const input = screen.getByRole('combobox');
-    await user.click(input);
-    await user.click(screen.getByText('Gloves'));
-
-    expect(onConceptUuidChange).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'concept-3' }));
+    expect(handleSelectConcept).toHaveBeenCalledWith(mockConcepts[1]);
   });
 
-  it('clears the form value when the selection is cleared', async () => {
-    const user = userEvent.setup();
-    render(<ConceptsSelectorWrapper defaultConceptUuid="concept-1" />);
+  it('clears the selected concept when the user types a new search value', async () => {
+    const handleSelectConcept = jest.fn();
+    const setConceptToLookup = jest.fn();
 
-    const input = screen.getByRole('combobox');
-    expect(input).toHaveValue('Bandage');
+    renderConceptsSelector({
+      selectedConcept: mockConcepts[0],
+      handleSelectConcept,
+      setConceptToLookup,
+    });
 
-    const clearButton = screen.getByRole('button', { name: /clear/i });
-    await user.click(clearButton);
+    const input = screen.getByLabelText('Search');
+    fireEvent.change(input, { target: { value: 'Syr' } });
 
-    expect(input).toHaveValue('');
+    expect(handleSelectConcept).toHaveBeenCalledWith(null);
+    expect(setConceptToLookup).toHaveBeenCalledWith('Syr');
   });
 });

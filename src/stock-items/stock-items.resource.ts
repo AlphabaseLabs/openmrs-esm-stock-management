@@ -11,6 +11,7 @@ import { type StockItemTransactionDTO } from '../core/api/types/stockItem/StockI
 import { type StockRule } from '../core/api/types/stockItem/StockRule';
 import { type StockOperationItemCost } from '../core/api/types/stockOperation/StockOperationItemCost';
 import { type StockItemFormData } from './validationSchema';
+import { type ServiceConcept } from '../core/api/types/concept/ServiceConcept';
 
 export interface StockItemFilter extends ResourceFilterCriteria {
   isDrug?: string | null | undefined;
@@ -415,5 +416,51 @@ export function deleteStockItemReference(id: string) {
       'Content-Type': 'application/json',
     },
     signal: abortController.signal,
+  });
+}
+
+export function useConceptsSearch(conceptToLookup: string) {
+  const apiUrl = `${restBaseUrl}/conceptsearch?q=${encodeURIComponent(conceptToLookup)}`;
+
+  const { data, error, isLoading } = useSWR<{ data: { results: Array<ServiceConcept> } }, Error>(
+    conceptToLookup ? apiUrl : null,
+    openmrsFetch,
+  );
+
+  return {
+    searchResults: data?.data?.results ?? [],
+    error: error,
+    isSearching: isLoading,
+  };
+}
+
+// createConcept
+export function createConcept(conceptName: string) {
+  const apiUrl = `${restBaseUrl}/concept`;
+  const abortController = new AbortController();
+
+  const conceptPayload = {
+    names: [
+      {
+        name: conceptName,
+        locale: 'en',
+        localePreferred: true,
+        conceptNameType: 'FULLY_SPECIFIED',
+      },
+    ],
+    conceptClass: 'Non Pharmaceuticals',
+    datatype: 'N/A',
+    set: false,
+    version: '',
+    descriptions: [],
+  };
+
+  return openmrsFetch(apiUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    signal: abortController.signal,
+    body: conceptPayload,
   });
 }

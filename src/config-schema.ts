@@ -72,6 +72,11 @@ export const configSchema = {
     _description: 'Use item common name as display (true) or drug name as display (false)',
     _default: true,
   },
+  createNewConceptUUID: {
+    _type: Type.ConceptUuid,
+    _description: 'UUID for the "Create new concept" - when selected, allows users to create custom concepts',
+    _default: '72df74f2-efb9-4cc1-803d-8063617d0200',
+  },
 };
 
 export type ConfigObject = {
@@ -91,4 +96,5 @@ export type ConfigObject = {
   stockSourceTypeUUID: string;
   stockTakeReasonUUID: string;
   useItemCommonNameAsDisplay: boolean;
+  createNewConceptUUID: string;
 };

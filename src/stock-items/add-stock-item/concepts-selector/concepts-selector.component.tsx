@@ -1,71 +1,79 @@
-import React, { type ReactNode, useMemo, useState } from 'react';
-import { ComboBox, TextInputSkeleton } from '@carbon/react';
-import { type Control, Controller, type FieldValues } from 'react-hook-form';
-import { type Concept } from '../../../core/api/types/concept/Concept';
-import { useConcepts } from '../../../stock-lookups/stock-lookups.resource';
+import React, { type ChangeEvent, type KeyboardEvent } from 'react';
+import styles from './service-form.scss';
+import { useTranslation } from 'react-i18next';
+import { FormGroup, Search, InlineLoading } from '@carbon/react';
+import { ResponsiveWrapper } from '@openmrs/esm-framework';
+import { type ServiceConcept } from '../../../core/api/types/concept/ServiceConcept';
 
-interface ConceptsSelectorProps<T> {
-  conceptUuid?: string;
-  control: Control<FieldValues, T>;
-  controllerName: string;
-  invalid?: boolean;
-  invalidText?: ReactNode;
-  name: string;
-  onConceptUuidChange?: (unit: Concept) => void;
-  placeholder?: string;
-  title?: string;
-}
+type ConceptsSelectorProps = {
+  setConceptToLookup: (value: string) => void;
+  conceptToLookup: string;
+  selectedConcept: ServiceConcept | null;
+  handleSelectConcept: (concept: ServiceConcept | null) => void;
+  isSearching: boolean;
+  concepts: Array<ServiceConcept>;
+  defaultConceptName?: string;
+};
 
-const ConceptsSelector = <T,>(props: ConceptsSelectorProps<T>) => {
-  const {
-    items: { results: concepts },
-    isLoading,
-  } = useConcepts({});
-  const [inputValue, setInputValue] = useState('');
+const ConceptsSelector: React.FC<ConceptsSelectorProps> = ({
+  selectedConcept,
+  setConceptToLookup,
+  conceptToLookup,
+  defaultConceptName,
+  isSearching,
+  concepts,
+  handleSelectConcept,
+}) => {
+  const { t } = useTranslation();
 
-  const handleInputChange = (value: string) => {
-    setInputValue(value);
+  const handleSearchChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    if (selectedConcept && value !== selectedConcept.concept.display) {
+      handleSelectConcept(null);
+    }
+    setConceptToLookup(value);
   };
 
-  const filteredConcepts = useMemo(() => {
-    return inputValue.trim() === ''
-      ? concepts
-      : concepts.filter((concept) => concept.display?.toLowerCase().includes(inputValue.trim()?.toLowerCase()));
-  }, [inputValue, concepts]);
-
-  if (isLoading) {
-    return <TextInputSkeleton />;
-  }
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>, concept: ServiceConcept) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleSelectConcept(concept);
+    }
+  };
 
   return (
-    <Controller
-      control={props.control}
-      name={props.controllerName}
-      render={({ field: { onChange, value, ref } }) => (
-        <ComboBox
-          id={props.name}
-          invalid={props.invalid}
-          invalidText={props.invalidText}
-          items={filteredConcepts}
-          itemToString={(item?: Concept) => item?.display ?? ''}
-          name={props.name}
-          onChange={(data: { selectedItem: Concept | null | undefined }) => {
-            if (data.selectedItem) {
-              props.onConceptUuidChange?.(data.selectedItem);
-              onChange(data.selectedItem.uuid);
-            } else {
-              onChange('');
-            }
-          }}
-          onInputChange={handleInputChange}
-          placeholder={props.placeholder}
-          ref={ref}
-          selectedItem={concepts?.find((p) => p.uuid === value) ?? null}
-          size="md"
-          titleText={props.title}
+    <FormGroup className={styles.formGroupWithConcept} legendText={t('serviceConcept', 'Service Concept')}>
+      <ResponsiveWrapper>
+        <Search
+          placeholder={t('searchForConcept', 'Search for concept')}
+          labelText={t('search', 'Search')}
+          closeButtonLabelText={t('clear', 'Clear')}
+          onChange={handleSearchChange}
+          value={selectedConcept?.concept?.display ?? (conceptToLookup || defaultConceptName || '')}
         />
+      </ResponsiveWrapper>
+      {isSearching && (
+        <div className={styles.searchResults}>
+          <InlineLoading status="active" iconDescription="Loading" description="Loading data..." />
+        </div>
       )}
-    />
+      {concepts && concepts.length > 0 && !isSearching && (
+        <div className={styles.searchResults}>
+          {concepts.map((concept) => (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => handleSelectConcept(concept)}
+              onKeyDown={(e) => handleKeyDown(e, concept)}
+              key={concept.concept.uuid}
+              className={styles.searchItem}
+            >
+              {concept.concept.display}
+            </div>
+          ))}
+        </div>
+      )}
+    </FormGroup>
   );
 };
 

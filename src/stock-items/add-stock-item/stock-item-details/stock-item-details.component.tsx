@@ -1,17 +1,26 @@
-import React, { forwardRef, useMemo } from 'react';
+import React, { forwardRef, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { Button, ButtonSet, FormGroup, InlineLoading, Stack } from '@carbon/react';
 import { Save } from '@carbon/react/icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { type SubmitHandler, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { getCoreTranslation, restBaseUrl, showSnackbar, useLayoutType } from '@openmrs/esm-framework';
-import { createStockItem, updateStockItem } from '../../stock-items.resource';
+import {
+  getCoreTranslation,
+  restBaseUrl,
+  showSnackbar,
+  useDebounce,
+  useLayoutType,
+  useConfig,
+} from '@openmrs/esm-framework';
+import { createStockItem, updateStockItem, useConceptsSearch, createConcept } from '../../stock-items.resource';
 import { expirationOptions, radioOptions, StockItemType } from './stock-item-details.resource';
 import { handleMutate } from '../../../utils';
 import { launchAddOrEditStockItemWorkspace } from '../../stock-item.utils';
 import { createStockItemDetailsSchema, type StockItemFormData } from '../../validationSchema';
 import { type StockItemDTO } from '../../../core/api/types/stockItem/StockItem';
+import { type ServiceConcept } from '../../../core/api/types/concept/ServiceConcept';
+import { type ConfigObject } from '../../../config-schema';
 import ConceptsSelector from '../concepts-selector/concepts-selector.component';
 import ControlledNumberInput from '../../../core/components/carbon/controlled-number-input.component';
 import ControlledRadioButtonGroup from '../../../core/components/carbon/controlled-radio-button-group.component';
@@ -33,19 +42,93 @@ const StockItemDetails = forwardRef<never, StockItemDetailsProps>(
   ({ stockItem, handleTabChange, onCloseWorkspace }) => {
     const { t } = useTranslation();
     const isTablet = useLayoutType() === 'tablet';
+    const config = useConfig<ConfigObject>();
+    const [selectedConcept, setSelectedConcept] = useState<ServiceConcept | null>(null);
+    const [conceptToLookup, setConceptToLookup] = useState('');
+    const debouncedConceptToLookup = useDebounce(conceptToLookup, 500);
+    const { isSearching, searchResults: concepts } = useConceptsSearch(debouncedConceptToLookup);
 
-    const { handleSubmit, control, formState, watch } = useForm<StockItemFormData>({
+    // Default "Create new concept" from config
+    const defaultCreateNewConcept = useMemo<ServiceConcept>(
+      () => ({
+        uuid: config.createNewConceptUUID,
+        concept: {
+          uuid: config.createNewConceptUUID,
+          display: 'Create new concept',
+        },
+        conceptName: {
+          uuid: config.createNewConceptUUID,
+          display: 'Create new concept',
+        },
+        display: 'Create new concept',
+      }),
+      [config.createNewConceptUUID],
+    );
+
+    // Add default concept if no results found and user has typed something
+    const conceptsToDisplay = useMemo(() => {
+      if (!debouncedConceptToLookup || isSearching) return concepts;
+      if (concepts && concepts.length > 0) return concepts;
+      // No results found, show default "Create new concept"
+      return [defaultCreateNewConcept];
+    }, [concepts, debouncedConceptToLookup, isSearching, defaultCreateNewConcept]);
+
+    const handleSelectConcept = (concept: ServiceConcept | null) => {
+      setSelectedConcept(concept);
+      setValue('conceptUuid', concept?.concept?.uuid ?? '');
+      if (!concept || concept.concept.uuid !== config.createNewConceptUUID) {
+        setValue('conceptName', '');
+      }
+      if (concept) {
+        setConceptToLookup('');
+      }
+    };
+
+    const { handleSubmit, setValue, control, formState, watch } = useForm<StockItemFormData>({
       defaultValues: stockItem ?? {},
       mode: 'all',
       resolver: zodResolver(createStockItemDetailsSchema(t)),
     });
 
     const { errors } = formState;
+
     const handleSave: SubmitHandler<StockItemFormData> = async (formValues) => {
       try {
+        const finalFormValues = { ...formValues };
+
+        if (isNewConcept) {
+          if (!formValues.conceptName?.trim()) {
+            showSnackbar({
+              title: t('errorAddingStockItem', 'Error adding a stock Item'),
+              kind: 'error',
+              isLowContrast: true,
+              subtitle: t('enterConceptName', 'Enter concept name'),
+            });
+            return;
+          }
+
+          const conceptResponse = await createConcept(formValues.conceptName);
+
+          if (conceptResponse?.data?.uuid) {
+            finalFormValues.conceptUuid = conceptResponse.data.uuid;
+            delete finalFormValues.conceptName;
+            showSnackbar({
+              isLowContrast: true,
+              title: t('conceptCreated', 'Concept created'),
+              kind: 'success',
+              subtitle: t('conceptCreatedSuccessfully', 'Concept "{{name}}" created successfully', {
+                name: formValues.conceptName,
+              }),
+            });
+          } else {
+            throw new Error(t('errorCreatingConcept', 'Error creating concept'));
+          }
+        }
+
         const response = stockItem
-          ? await updateStockItem(stockItem?.uuid, formValues)
-          : await createStockItem(formValues);
+          ? await updateStockItem(stockItem?.uuid, finalFormValues)
+          : await createStockItem(finalFormValues);
+
         if (response?.data) {
           showSnackbar({
             isLowContrast: true,
@@ -57,7 +140,6 @@ const StockItemDetails = forwardRef<never, StockItemDetailsProps>(
           });
           if (!stockItem) {
             onCloseWorkspace?.();
-            // launch edit stock item workspace
             const item = response.data;
             item.isDrug = !!item.drugUuid;
             launchAddOrEditStockItemWorkspace(t, item);
@@ -67,14 +149,13 @@ const StockItemDetails = forwardRef<never, StockItemDetailsProps>(
         handleTabChange(1);
         handleMutate(`${restBaseUrl}/stockmanagement/stockitem`);
       } catch (e) {
-        // Show notification
         showSnackbar({
           title: stockItem
             ? t('errorEditingStockItem', 'Error editing a stock Item')
             : t('errorAddingStockItem', 'Error adding a stock Item'),
           kind: 'error',
           isLowContrast: true,
-          subtitle: e?.responseBody?.error?.message,
+          subtitle: e?.responseBody?.error?.message || e?.message,
         });
       }
     };
@@ -84,6 +165,11 @@ const StockItemDetails = forwardRef<never, StockItemDetailsProps>(
       else if (observableIsDrug === false) return StockItemType.NONE_PHARMACEUTICALS;
       return null;
     }, [observableIsDrug]);
+
+    const isNewConcept = useMemo(() => {
+      if (!selectedConcept) return false;
+      return selectedConcept.concept?.uuid === config.createNewConceptUUID;
+    }, [selectedConcept, config.createNewConceptUUID]);
 
     return (
       <form className={styles.formContainer}>
@@ -119,15 +205,30 @@ const StockItemDetails = forwardRef<never, StockItemDetailsProps>(
             />
           ) : selectedItemType === StockItemType.NONE_PHARMACEUTICALS ? (
             <ConceptsSelector
-              name="conceptUuid"
-              controllerName="conceptUuid"
-              control={control}
-              title={t('pleaseSpecify', 'Please specify')}
-              placeholder={t('chooseAnItem', 'Choose an item')}
-              invalid={!!errors.drugUuid}
-              invalidText={errors.drugUuid && errors?.drugUuid?.message}
+              selectedConcept={selectedConcept}
+              setConceptToLookup={setConceptToLookup}
+              conceptToLookup={conceptToLookup}
+              defaultConceptName={stockItem?.conceptName ?? undefined}
+              isSearching={isSearching}
+              concepts={conceptsToDisplay}
+              handleSelectConcept={handleSelectConcept}
             />
           ) : null}
+          {selectedItemType === StockItemType.NONE_PHARMACEUTICALS && isNewConcept && (
+            <ControlledTextInput
+              id="conceptName"
+              name="conceptName"
+              control={control}
+              controllerName="conceptName"
+              maxLength={255}
+              size={'md'}
+              value={`${stockItem?.conceptName ?? ''}`}
+              labelText={t('conceptName', 'Concept Name') + ':'}
+              placeholder={t('enterConceptName', 'Enter concept name')}
+              invalid={!!errors.conceptName}
+              invalidText={errors.conceptName && errors?.conceptName?.message}
+            />
+          )}
           <ControlledTextInput
             id="commonName"
             name="commonName"
